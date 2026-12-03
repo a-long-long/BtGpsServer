@@ -154,3 +154,9 @@ $GNXDR,P,1013.25,B,PRES*6C
 ## 📄 License
 
 MIT
+
+---
+
+## 📜 Changelog
+
+See [CHANGELOG.md](./CHANGELOG.md) for version history.
