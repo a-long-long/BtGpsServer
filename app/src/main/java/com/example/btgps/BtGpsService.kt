@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothSocket
 import android.content.BroadcastReceiver
@@ -51,8 +52,13 @@ class BtGpsService : Service() {
         val SPP_UUID: java.util.UUID = java.util.UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         const val SPP_NAME = "BTGPS"
 
-        const val MIN_INTERVAL_MS = 1000L   // 1Hz
+        const val DEFAULT_INTERVAL_MS = 1000L   // 默认 1Hz
         const val MIN_DIST_M = 0f
+
+        /** 静态运行标志，供 Widget 读取 */
+        @Volatile
+        var runningStatic = false
+            private set
     }
 
     private val binder = LocalBinder()
@@ -61,13 +67,26 @@ class BtGpsService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var serverThread: Thread? = null
-    @Volatile private var running = false
+    @Volatile var running = false
+        private set
 
     private val clients = ConcurrentLinkedQueue<OutputStream>()
+
+    // TCP 输出
+    private var tcpServerSocket: java.net.ServerSocket? = null
+    private val tcpClients = ConcurrentLinkedQueue<OutputStream>()
+    @Volatile private var tcpEnabled = false
+    private var tcpThread: Thread? = null
+    private val TCP_PORT = 50008
 
     // 最近一次位置 & 卫星
     @Volatile private var lastLoc: Location? = null
     private var satelliteCountActive = 0
+
+    // 位置历史（用于时间滤波大圆 COG）
+    private val recentPositions = java.util.ArrayDeque<Location>(10)
+    private val MAX_COG_HISTORY = 5   // 用最近 5 个点（约 5 秒 @1Hz）
+    private val MIN_DISTANCE_M = 3.0   // 至少 3 米才重算航向，避免静止时抖动
 
     // 卫星详细列表（用于 GSA / GSV）
     data class Sat(
@@ -134,23 +153,52 @@ class BtGpsService : Service() {
         wakeLock?.acquire()
     }
 
+    @Volatile private var requestedChannel = 0   // 0=自动, 1~10=指定通道
+    @Volatile private var intervalMs = DEFAULT_INTERVAL_MS   // 输出间隔
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIF_ID, buildNotification("BT GPS Server running"))
-        startServer()
-        startLocation()
+        requestedChannel = intent?.getIntExtra("channel", 0) ?: 0
+        intervalMs = intent?.getLongExtra("rate_ms", DEFAULT_INTERVAL_MS) ?: DEFAULT_INTERVAL_MS
+        tcpEnabled = intent?.getBooleanExtra("tcp_enabled", false) ?: false
+        runningStatic = true
+        BtGpsWidgetProvider.updateAllWidgets(this, true)
+        // Android 14 (API 34) 必须显式传入 FOREGROUND_SERVICE_TYPE，否则 startForeground 抛异常
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIF_ID,
+                buildNotification("BT GPS Server running"),
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            )
+        } else {
+            startForeground(NOTIF_ID, buildNotification("BT GPS Server running"))
+        }
+        try {
+            startServer()
+            if (tcpEnabled) startTcpServer()
+            startLocation()
+        } catch (e: Exception) {
+            postStatus("启动失败: ${e.message}")
+            Log.e(TAG, "onStartCommand error", e)
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
         running = false
+        runningStatic = false
+        BtGpsWidgetProvider.updateAllWidgets(this, false)
         try { clients.forEach { runCatching { it.close() } }; clients.clear() } catch (_: Exception) {}
+        // 关闭 TCP
+        try { tcpClients.forEach { runCatching { it.close() } }; tcpClients.clear() } catch (_: Exception) {}
+        try { tcpServerSocket?.close() } catch (_: Exception) {}
+        tcpThread?.interrupt()
         serverThread?.interrupt()
         stopLocation()
         wakeLock?.takeIf { it.isHeld }?.release()
         super.onDestroy()
     }
 
-    // ---------------- 蓝牙 SPP Server ----------------
+    // ---------------- 蓝牙 SPP Server（监听电脑/客户端连入） ----------------
     private fun startServer() {
         if (running) return
         running = true
@@ -163,8 +211,33 @@ class BtGpsService : Service() {
             }
             var serverSocket: BluetoothServerSocket? = null
             try {
-                serverSocket = adapter.listenUsingRfcommWithServiceRecord(SPP_NAME, SPP_UUID)
-                postStatus("SPP server listening (UUID $SPP_UUID)")
+                serverSocket = if (requestedChannel > 0) {
+                    // 通过反射调用 hidden API 指定 RFCOMM 通道
+                    postStatus("正在监听指定 RFCOMM 通道 $requestedChannel ...")
+                    try {
+                        val m = adapter.javaClass.getMethod(
+                            "listenUsingRfcommOn", Int::class.javaPrimitiveType
+                        )
+                        @Suppress("UNCHECKED_CAST")
+                        m.invoke(adapter, requestedChannel) as BluetoothServerSocket
+                    } catch (e: Exception) {
+                        postStatus("指定通道失败 (${e.message})，回退到自动分配")
+                        adapter.listenUsingRfcommWithServiceRecord(SPP_NAME, SPP_UUID)
+                    }
+                } else {
+                    postStatus("正在监听 SPP 服务（自动分配通道）...")
+                    adapter.listenUsingRfcommWithServiceRecord(SPP_NAME, SPP_UUID)
+                }
+
+                // 尝试获取实际监听的通道号（hidden API）
+                val localChannel = try {
+                    val m = serverSocket!!.javaClass.getMethod("getChannel")
+                    m.invoke(serverSocket) as Int
+                } catch (_: Exception) { -1 }
+
+                val chStr = if (localChannel > 0) " (实际通道 $localChannel)" else ""
+                postStatus("SPP 服务已启动$chStr，等待客户端连接...")
+
                 while (running) {
                     try {
                         val client: BluetoothSocket = serverSocket!!.accept()
@@ -178,6 +251,7 @@ class BtGpsService : Service() {
             } finally {
                 runCatching { serverSocket?.close() }
             }
+            running = false
         }.also { it.start() }
     }
 
@@ -185,7 +259,7 @@ class BtGpsService : Service() {
         try {
             val out = socket.outputStream
             clients.add(out)
-            postStatus("Client connected: ${socket.remoteDevice?.address ?: "?"} (total=${clients.size})")
+            postStatus("客户端已连接: ${socket.remoteDevice?.address ?: "?"} (总数=${clients.size})")
             // 保持线程直到 socket 关闭
             while (running && socket.isConnected) {
                 try { Thread.sleep(500) } catch (_: InterruptedException) { break }
@@ -193,8 +267,42 @@ class BtGpsService : Service() {
         } catch (_: Exception) {
         } finally {
             try { clients.remove(socket.outputStream); socket.close() } catch (_: Exception) {}
-            postStatus("Client disconnected (total=${clients.size})")
+            postStatus("客户端断开 (总数=${clients.size})")
         }
+    }
+
+    // ---------------- TCP Server（WiFi/TCP 输出） ----------------
+    private fun startTcpServer() {
+        tcpThread = Thread {
+            try {
+                tcpServerSocket = java.net.ServerSocket(TCP_PORT)
+                postStatus("TCP 输出已启动: 端口 $TCP_PORT")
+                while (running) {
+                    try {
+                        val client = tcpServerSocket!!.accept()
+                        executor.execute {
+                            try {
+                                val out = client.outputStream
+                                tcpClients.add(out)
+                                postStatus("TCP 客户端已连接: ${client.inetAddress.hostAddress} (总数=${tcpClients.size})")
+                                // 保持线程
+                                while (running && client.isConnected) {
+                                    try { Thread.sleep(500) } catch (_: InterruptedException) { break }
+                                }
+                            } catch (_: Exception) {
+                            } finally {
+                                try { tcpClients.remove(client.outputStream); client.close() } catch (_: Exception) {}
+                                postStatus("TCP 客户端断开 (总数=${tcpClients.size})")
+                            }
+                        }
+                    } catch (_: Exception) {
+                        if (!running) break
+                    }
+                }
+            } catch (e: Exception) {
+                postStatus("TCP 启动失败: ${e.message}")
+            }
+        }.also { it.start() }
     }
 
     // ---------------- Location 监听 ----------------
@@ -213,7 +321,7 @@ class BtGpsService : Service() {
         }
         locationManager?.requestLocationUpdates(
             LocationManager.GPS_PROVIDER,
-            MIN_INTERVAL_MS,
+            intervalMs,
             MIN_DIST_M,
             gpsListener!!,
             Looper.getMainLooper()
@@ -255,6 +363,47 @@ class BtGpsService : Service() {
         runCatching { sensorManager?.unregisterListener(sensorListener) }
     }
 
+    // ---------------- 时间滤波大圆 COG ----------------
+    /**
+     * 用最近 N 个位置点计算平滑航向（大圆几何），避免 GPS bearing 抖动。
+     * 从队列最早一点到当前点计算初始方位角。
+     */
+    private fun computeSmoothedCourse(current: Location): Double {
+        // 加入历史
+        synchronized(recentPositions) {
+            recentPositions.addLast(current)
+            while (recentPositions.size > MAX_COG_HISTORY) {
+                recentPositions.removeFirst()
+            }
+            if (recentPositions.size < 2) {
+                // 点太少，回退到 GPS 自带 bearing
+                return if (current.hasBearing()) current.bearing.toDouble() else 0.0
+            }
+            val oldest = recentPositions.peekFirst() ?: return 0.0
+            val distM = FloatArray(1)
+            Location.distanceBetween(
+                oldest.latitude, oldest.longitude,
+                current.latitude, current.longitude,
+                distM
+            )
+            if (distM[0] < MIN_DISTANCE_M) {
+                // 移动距离太短，保持上一次的航向（如果有）
+                return if (current.hasBearing()) current.bearing.toDouble() else 0.0
+            }
+            // 计算大圆初始方位角
+            val lat1 = Math.toRadians(oldest.latitude)
+            val lon1 = Math.toRadians(oldest.longitude)
+            val lat2 = Math.toRadians(current.latitude)
+            val dLon = Math.toRadians(current.longitude - oldest.longitude)
+            val y = Math.sin(dLon) * Math.cos(lat2)
+            val x = Math.cos(lat1) * Math.sin(lat2) -
+                    Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon)
+            var bearing = Math.toDegrees(Math.atan2(y, x))
+            if (bearing < 0) bearing += 360.0
+            return bearing
+        }
+    }
+
     // ---------------- NMEA 拼装 ----------------
     private fun broadcastNmea(loc: Location) {
         val time = nmeaTime(loc.time)
@@ -268,7 +417,8 @@ class BtGpsService : Service() {
         val alt = if (loc.hasAltitude()) loc.altitude else 0.0
         val geoidSep = 0.0  // WGS84 椭球与海平面差，简化
         val speedKn = if (loc.hasSpeed()) loc.speed * 1.9438445f else 0f  // m/s → kn
-        val course = if (loc.hasBearing()) loc.bearing.toDouble() else 0.0
+        // 使用时间滤波大圆计算的平滑航向，替代 loc.bearing
+        val course = computeSmoothedCourse(loc)
 
         val out = StringBuilder(4096)
 
@@ -294,6 +444,20 @@ class BtGpsService : Service() {
         emit(build(primaryTalker, "GGA",
             "$time,${lat.first},${lat.second},${lon.first},${lon.second},$fixQ,$satelliteCountActive," +
             "${"%.1f".format(hdop)},${"%.1f".format(alt)},M,${"%.1f".format(geoidSep)},M,,"))
+
+        // 1b) GNS：多星座合并定位句（与 GGA 类似，talker 固定 GN）
+        // GNS: $xxGNS,time,lat,N,lon,E,mode,sats,hdop,alt,geoidSep,age,refStation*cs
+        // mode: 各星座定位模式字符，如 "N"=无, "A"=自主, "D"=差分, "F"=浮点, "R"=RTK
+        val modeChar = if (fixQ > 0) "A" else "N"
+        // 多星座时 mode 字段拼接（最多 4 个星座）
+        val modeField = when (constellationsUsed.size) {
+            0 -> "N,"
+            1 -> "$modeChar,"
+            else -> List(constellationsUsed.size) { modeChar }.joinToString("") + ","
+        }
+        emit(build("GN", "GNS",
+            "$time,${lat.first},${lat.second},${lon.first},${lon.second}," +
+            "$modeField$satelliteCountActive,${"%.1f".format(hdop)},${"%.1f".format(alt)},M,,"))
 
         // 2) GSA：按星座分组输出每组一句
         val byConstellation: Map<Int, List<Sat>> = sats.filter { it.usedInFix }.groupBy { it.constType }
@@ -372,7 +536,42 @@ class BtGpsService : Service() {
         emit(build(primaryTalker, "XDR", "C,${"%.1f".format(alt)},M,ALT"))
         if (!pressureHpa.isNaN()) {
             emit(build(primaryTalker, "XDR", "P,${"%.2f".format(pressureHpa)},B,PRES"))
+
+            // 9a) MDA：气象复合句（气压 + 温度）
+            // MDA: $xxMDA,hang,hdec,mano,mdec,pressIn,presBar,airTempIn,airTempD,dewIn,dewD,hum,absHum,tend,history*cs
+            val pressMbar = "%.1f".format(pressureHpa)
+            val pressInHg = "%.2f".format(pressureHpa * 0.02953)   // hPa → inHg
+            emit(build(primaryTalker, "MDA", ",,,$pressInHg,$pressMbar,,C,,,,,,"))
+
+            // 9b) MMB：气压句（barometric）
+            // MMB: $xxMMB,pressIn,presBar,I,B*cs
+            emit(build(primaryTalker, "MMB", "$pressInHg,$pressMbar,I,B"))
         }
+
+        // 10) ZDA：时间/日期/本地时区（航空/航海软件常用）
+        val cal = java.util.Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+        cal.timeInMillis = loc.time
+        val zdaDay = "%02d".format(cal.get(java.util.Calendar.DAY_OF_MONTH))
+        val zdaMonth = "%02d".format(cal.get(java.util.Calendar.MONTH) + 1)
+        val zdaYear = "%04d".format(cal.get(java.util.Calendar.YEAR))
+        // 本地时区偏移（小时+分钟）
+        val tzOffsetMs = java.util.TimeZone.getDefault().getOffset(loc.time)
+        val tzHours = tzOffsetMs / 3600000
+        val tzMinutes = Math.abs(tzOffsetMs % 3600000) / 60000
+        emit(build(primaryTalker, "ZDA", "$time,$zdaDay,$zdaMonth,$zdaYear,$tzHours,$tzMinutes"))
+
+        // 11) GST：伪距误差统计（基于 accuracy 估算）
+        // GST: $xxGST,time,rms,sdevLat,sdevLon,sdevAlt,beta,alpha*cs
+        // 用 loc.accuracy (68% 置信度半径) 近似标准差
+        val sdev2d = if (loc.hasAccuracy()) loc.accuracy else 5.0f
+        val sdevLat = sdev2d / 111320.0   // 度
+        val sdevLon = sdev2d / (111320.0 * Math.cos(Math.toRadians(loc.latitude)))
+        val sdevAlt = sdev2d * 1.5        // 高度通常差一些
+        val rmsRange = "%.1f".format(sdev2d)
+        val sdevLatStr = "%.4f".format(sdevLat)
+        val sdevLonStr = "%.4f".format(sdevLon)
+        val sdevAltStr = "%.1f".format(sdevAlt)
+        emit(build(primaryTalker, "GST", "$time,$rmsRange,$sdevLatStr,$sdevLonStr,$sdevAltStr,,,"))
 
         val bytes = out.toString().toByteArray(Charsets.US_ASCII)
 
@@ -381,6 +580,15 @@ class BtGpsService : Service() {
             try { os.write(bytes); os.flush() } catch (_: Exception) { dead.add(os) }
         }
         dead.forEach { clients.remove(it) }
+
+        // 同步发送到 TCP 客户端
+        if (tcpEnabled) {
+            val tcpDead = mutableListOf<OutputStream>()
+            tcpClients.forEach { os ->
+                try { os.write(bytes); os.flush() } catch (_: Exception) { tcpDead.add(os) }
+            }
+            tcpDead.forEach { tcpClients.remove(it) }
+        }
     }
 
     private fun build(talker: String, type: String, body: String): String {
