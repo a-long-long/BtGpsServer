@@ -1,6 +1,6 @@
 plugins {
-    id 'com.android.application' version '8.5.2'
-    id 'org.jetbrains.kotlin.android' version '1.9.24'
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
 }
 
 android {
@@ -15,12 +15,34 @@ android {
         versionName "1.0"
     }
 
+    // 签名配置：从 keystore.properties 读取（该文件 gitignore 掉，不入库）。
+    // 没有该文件时，release 会回落到 debug 签名，保证本机/CI 都能产出可安装 APK。
+    signingConfigs {
+        release {
+            def propsFile = rootProject.file("keystore.properties")
+            if (propsFile.exists()) {
+                def props = new Properties()
+                propsFile.withInputStream { props.load(it) }
+                storeFile rootProject.file(props['storeFile'])
+                storePassword props['storePassword']
+                keyAlias props['keyAlias']
+                keyPassword props['keyPassword']
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // 若 keystore.properties 存在则用它，否则用 debug 签名兜底（保证产出可安装包）。
+            signingConfig resolveReleaseSigning()
         }
     }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -28,6 +50,16 @@ android {
     kotlinOptions {
         jvmTarget = '17'
     }
+}
+
+// 简单 helper：keystore.properties 存在就用 release 签名，否则回退到 debug 签名。
+// 关键动机：未签名 APK 在手机端会报「无效安装包/解析包错误」，必须保证 release 一定有签名。
+def resolveReleaseSigning() {
+    def f = rootProject.file("keystore.properties")
+    if (f.exists()) {
+        return android.signingConfigs.release
+    }
+    return android.signingConfigs.debug
 }
 
 dependencies {
