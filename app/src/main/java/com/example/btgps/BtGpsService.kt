@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothSocket
 import android.content.BroadcastReceiver
@@ -51,7 +52,7 @@ class BtGpsService : Service() {
         val SPP_UUID: java.util.UUID = java.util.UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         const val SPP_NAME = "BTGPS"
 
-        const val MIN_INTERVAL_MS = 1000L   // 1Hz
+        const val DEFAULT_INTERVAL_MS = 1000L   // 默认 1Hz
         const val MIN_DIST_M = 0f
     }
 
@@ -61,7 +62,8 @@ class BtGpsService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var serverThread: Thread? = null
-    @Volatile private var running = false
+    @Volatile var running = false
+        private set
 
     private val clients = ConcurrentLinkedQueue<OutputStream>()
 
@@ -134,10 +136,29 @@ class BtGpsService : Service() {
         wakeLock?.acquire()
     }
 
+    @Volatile private var requestedChannel = 0   // 0=自动, 1~10=指定通道
+    @Volatile private var intervalMs = DEFAULT_INTERVAL_MS   // 输出间隔
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIF_ID, buildNotification("BT GPS Server running"))
-        startServer()
-        startLocation()
+        requestedChannel = intent?.getIntExtra("channel", 0) ?: 0
+        intervalMs = intent?.getLongExtra("rate_ms", DEFAULT_INTERVAL_MS) ?: DEFAULT_INTERVAL_MS
+        // Android 14 (API 34) 必须显式传入 FOREGROUND_SERVICE_TYPE，否则 startForeground 抛异常
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIF_ID,
+                buildNotification("BT GPS Server running"),
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            )
+        } else {
+            startForeground(NOTIF_ID, buildNotification("BT GPS Server running"))
+        }
+        try {
+            startServer()
+            startLocation()
+        } catch (e: Exception) {
+            postStatus("启动失败: ${e.message}")
+            Log.e(TAG, "onStartCommand error", e)
+        }
         return START_STICKY
     }
 
@@ -150,7 +171,7 @@ class BtGpsService : Service() {
         super.onDestroy()
     }
 
-    // ---------------- 蓝牙 SPP Server ----------------
+    // ---------------- 蓝牙 SPP Server（监听电脑/客户端连入） ----------------
     private fun startServer() {
         if (running) return
         running = true
@@ -163,8 +184,33 @@ class BtGpsService : Service() {
             }
             var serverSocket: BluetoothServerSocket? = null
             try {
-                serverSocket = adapter.listenUsingRfcommWithServiceRecord(SPP_NAME, SPP_UUID)
-                postStatus("SPP server listening (UUID $SPP_UUID)")
+                serverSocket = if (requestedChannel > 0) {
+                    // 通过反射调用 hidden API 指定 RFCOMM 通道
+                    postStatus("正在监听指定 RFCOMM 通道 $requestedChannel ...")
+                    try {
+                        val m = adapter.javaClass.getMethod(
+                            "listenUsingRfcommOn", Int::class.javaPrimitiveType
+                        )
+                        @Suppress("UNCHECKED_CAST")
+                        m.invoke(adapter, requestedChannel) as BluetoothServerSocket
+                    } catch (e: Exception) {
+                        postStatus("指定通道失败 (${e.message})，回退到自动分配")
+                        adapter.listenUsingRfcommWithServiceRecord(SPP_NAME, SPP_UUID)
+                    }
+                } else {
+                    postStatus("正在监听 SPP 服务（自动分配通道）...")
+                    adapter.listenUsingRfcommWithServiceRecord(SPP_NAME, SPP_UUID)
+                }
+
+                // 尝试获取实际监听的通道号（hidden API）
+                val localChannel = try {
+                    val m = serverSocket!!.javaClass.getMethod("getChannel")
+                    m.invoke(serverSocket) as Int
+                } catch (_: Exception) { -1 }
+
+                val chStr = if (localChannel > 0) " (实际通道 $localChannel)" else ""
+                postStatus("SPP 服务已启动$chStr，等待客户端连接...")
+
                 while (running) {
                     try {
                         val client: BluetoothSocket = serverSocket!!.accept()
@@ -178,6 +224,7 @@ class BtGpsService : Service() {
             } finally {
                 runCatching { serverSocket?.close() }
             }
+            running = false
         }.also { it.start() }
     }
 
@@ -185,7 +232,7 @@ class BtGpsService : Service() {
         try {
             val out = socket.outputStream
             clients.add(out)
-            postStatus("Client connected: ${socket.remoteDevice?.address ?: "?"} (total=${clients.size})")
+            postStatus("客户端已连接: ${socket.remoteDevice?.address ?: "?"} (总数=${clients.size})")
             // 保持线程直到 socket 关闭
             while (running && socket.isConnected) {
                 try { Thread.sleep(500) } catch (_: InterruptedException) { break }
@@ -193,7 +240,7 @@ class BtGpsService : Service() {
         } catch (_: Exception) {
         } finally {
             try { clients.remove(socket.outputStream); socket.close() } catch (_: Exception) {}
-            postStatus("Client disconnected (total=${clients.size})")
+            postStatus("客户端断开 (总数=${clients.size})")
         }
     }
 
@@ -213,7 +260,7 @@ class BtGpsService : Service() {
         }
         locationManager?.requestLocationUpdates(
             LocationManager.GPS_PROVIDER,
-            MIN_INTERVAL_MS,
+            intervalMs,
             MIN_DIST_M,
             gpsListener!!,
             Looper.getMainLooper()
@@ -373,6 +420,18 @@ class BtGpsService : Service() {
         if (!pressureHpa.isNaN()) {
             emit(build(primaryTalker, "XDR", "P,${"%.2f".format(pressureHpa)},B,PRES"))
         }
+
+        // 10) ZDA：时间/日期/本地时区（航空/航海软件常用）
+        val cal = java.util.Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+        cal.timeInMillis = loc.time
+        val zdaDay = "%02d".format(cal.get(java.util.Calendar.DAY_OF_MONTH))
+        val zdaMonth = "%02d".format(cal.get(java.util.Calendar.MONTH) + 1)
+        val zdaYear = "%04d".format(cal.get(java.util.Calendar.YEAR))
+        // 本地时区偏移（小时+分钟）
+        val tzOffsetMs = java.util.TimeZone.getDefault().getOffset(loc.time)
+        val tzHours = tzOffsetMs / 3600000
+        val tzMinutes = Math.abs(tzOffsetMs % 3600000) / 60000
+        emit(build(primaryTalker, "ZDA", "$time,$zdaDay,$zdaMonth,$zdaYear,$tzHours,$tzMinutes"))
 
         val bytes = out.toString().toByteArray(Charsets.US_ASCII)
 

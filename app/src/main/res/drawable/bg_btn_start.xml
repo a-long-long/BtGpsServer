@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 运行中（绿色圆角按钮） -->
+    <item android:state_enabled="true" android:state_activated="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/running_green"/>
+            <corners android:radius="24dp"/>
+        </shape>
+    </item>
+    <!-- 停止状态（灰色圆角按钮） -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/stopped_gray"/>
+            <corners android:radius="24dp"/>
+        </shape>
+    </item>
+</selector>
