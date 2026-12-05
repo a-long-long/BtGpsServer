@@ -59,6 +59,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var service: BtGpsService? = null
+    private var isBound = false
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            val localBinder = binder as? BtGpsService.LocalBinder ?: return
+            service = localBinder.getService()
+            isBound = true
+            service?.onStatusChange = { msg ->
+                runOnUiThread { tvStatus.text = msg }
+            }
+            // 同步当前运行状态
+            updateButtonState(service?.running == true)
+        }
+        override fun onServiceDisconnected(name: ComponentName?) {
+            service = null
+            isBound = false
+            updateButtonState(false)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
