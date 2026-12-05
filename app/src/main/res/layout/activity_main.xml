@@ -14,7 +14,17 @@
         android:padding="8dp"/>
 
     <LinearLayout android:orientation="horizontal"
-        android:layout_width="match_parent" android:layout_height="wrap_content">
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="通道:" android:textSize="16sp" />
+        <Spinner android:id="@+id/spChannel" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_marginStart="8dp" />
+    </LinearLayout>
+
+    <LinearLayout android:orientation="horizontal"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp">
         <Button android:id="@+id/btnStart" android:layout_width="wrap_content"
             android:layout_height="wrap_content" android:text="START" />
         <Button android:id="@+id/btnStop" android:layout_width="wrap_content"

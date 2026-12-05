@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothSocket
 import android.content.BroadcastReceiver
@@ -61,7 +62,8 @@ class BtGpsService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var serverThread: Thread? = null
-    @Volatile private var running = false
+    @Volatile var running = false
+        private set
 
     private val clients = ConcurrentLinkedQueue<OutputStream>()
 
@@ -134,10 +136,27 @@ class BtGpsService : Service() {
         wakeLock?.acquire()
     }
 
+    @Volatile private var requestedChannel = 0   // 0=自动, 1~10=指定通道
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIF_ID, buildNotification("BT GPS Server running"))
-        startServer()
-        startLocation()
+        requestedChannel = intent?.getIntExtra("channel", 0) ?: 0
+        // Android 14 (API 34) 必须显式传入 FOREGROUND_SERVICE_TYPE，否则 startForeground 抛异常
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIF_ID,
+                buildNotification("BT GPS Server running"),
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            )
+        } else {
+            startForeground(NOTIF_ID, buildNotification("BT GPS Server running"))
+        }
+        try {
+            startServer()
+            startLocation()
+        } catch (e: Exception) {
+            postStatus("启动失败: ${e.message}")
+            Log.e(TAG, "onStartCommand error", e)
+        }
         return START_STICKY
     }
 
@@ -150,7 +169,7 @@ class BtGpsService : Service() {
         super.onDestroy()
     }
 
-    // ---------------- 蓝牙 SPP Server ----------------
+    // ---------------- 蓝牙 SPP Server（监听电脑/客户端连入） ----------------
     private fun startServer() {
         if (running) return
         running = true
@@ -163,8 +182,33 @@ class BtGpsService : Service() {
             }
             var serverSocket: BluetoothServerSocket? = null
             try {
-                serverSocket = adapter.listenUsingRfcommWithServiceRecord(SPP_NAME, SPP_UUID)
-                postStatus("SPP server listening (UUID $SPP_UUID)")
+                serverSocket = if (requestedChannel > 0) {
+                    // 通过反射调用 hidden API 指定 RFCOMM 通道
+                    postStatus("正在监听指定 RFCOMM 通道 $requestedChannel ...")
+                    try {
+                        val m = adapter.javaClass.getMethod(
+                            "listenUsingRfcommOn", Int::class.javaPrimitiveType
+                        )
+                        @Suppress("UNCHECKED_CAST")
+                        m.invoke(adapter, requestedChannel) as BluetoothServerSocket
+                    } catch (e: Exception) {
+                        postStatus("指定通道失败 (${e.message})，回退到自动分配")
+                        adapter.listenUsingRfcommWithServiceRecord(SPP_NAME, SPP_UUID)
+                    }
+                } else {
+                    postStatus("正在监听 SPP 服务（自动分配通道）...")
+                    adapter.listenUsingRfcommWithServiceRecord(SPP_NAME, SPP_UUID)
+                }
+
+                // 尝试获取实际监听的通道号（hidden API）
+                val localChannel = try {
+                    val m = serverSocket!!.javaClass.getMethod("getChannel")
+                    m.invoke(serverSocket) as Int
+                } catch (_: Exception) { -1 }
+
+                val chStr = if (localChannel > 0) " (实际通道 $localChannel)" else ""
+                postStatus("SPP 服务已启动$chStr，等待客户端连接...")
+
                 while (running) {
                     try {
                         val client: BluetoothSocket = serverSocket!!.accept()
@@ -178,6 +222,7 @@ class BtGpsService : Service() {
             } finally {
                 runCatching { serverSocket?.close() }
             }
+            running = false
         }.also { it.start() }
     }
 
@@ -185,7 +230,7 @@ class BtGpsService : Service() {
         try {
             val out = socket.outputStream
             clients.add(out)
-            postStatus("Client connected: ${socket.remoteDevice?.address ?: "?"} (total=${clients.size})")
+            postStatus("客户端已连接: ${socket.remoteDevice?.address ?: "?"} (总数=${clients.size})")
             // 保持线程直到 socket 关闭
             while (running && socket.isConnected) {
                 try { Thread.sleep(500) } catch (_: InterruptedException) { break }
@@ -193,7 +238,7 @@ class BtGpsService : Service() {
         } catch (_: Exception) {
         } finally {
             try { clients.remove(socket.outputStream); socket.close() } catch (_: Exception) {}
-            postStatus("Client disconnected (total=${clients.size})")
+            postStatus("客户端断开 (总数=${clients.size})")
         }
     }
 
