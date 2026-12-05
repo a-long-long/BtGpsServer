@@ -208,6 +208,7 @@ class BtGpsService : Service() {
 
                 val chStr = if (localChannel > 0) " (实际通道 $localChannel)" else ""
                 postStatus("SPP 服务已启动$chStr，等待客户端连接...")
+
                 while (running) {
                     try {
                         val client: BluetoothSocket = serverSocket!!.accept()

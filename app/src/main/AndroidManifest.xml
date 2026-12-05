@@ -15,7 +15,7 @@
     <application
         android:label="BT GPS Server"
         android:icon="@android:drawable/ic_menu_compass"
-        android:theme="@style/Theme.AppCompat.Light"
+        android:theme="@style/Theme.BtGps"
         android:allowBackup="true">
 
         <activity

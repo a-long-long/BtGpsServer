@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 主色调：深蓝绿（科技感） -->
+    <color name="primary">#00695C</color>
+    <color name="primary_dark">#004D40</color>
+    <color name="primary_light">#4DB6AC</color>
+
+    <!-- 强调色：橙色（启动/连接） -->
+    <color name="accent">#FF6D00</color>
+    <color name="accent_light">#FFAB40</color>
+
+    <!-- 运行状态：绿色 -->
+    <color name="running_green">#2E7D32</color>
+    <color name="running_green_bg">#E8F5E9</color>
+
+    <!-- 停止状态：灰色 -->
+    <color name="stopped_gray">#757575</color>
+    <color name="stopped_gray_bg">#F5F5F5</color>
+
+    <!-- 背景 -->
+    <color name="bg_main">#FAFAFA</color>
+    <color name="bg_card">#FFFFFF</color>
+
+    <!-- 文字 -->
+    <color name="text_primary">#212121</color>
+    <color name="text_secondary">#757575</color>
+    <color name="text_on_color">#FFFFFF</color>
+</resources>

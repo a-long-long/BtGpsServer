@@ -59,27 +59,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private var service: BtGpsService? = null
-    private var isBound = false
-
-    private val serviceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            val localBinder = binder as? BtGpsService.LocalBinder ?: return
-            service = localBinder.getService()
-            isBound = true
-            service?.onStatusChange = { msg ->
-                runOnUiThread { tvStatus.text = msg }
-            }
-            // 同步当前运行状态
-            updateButtonState(service?.running == true)
-        }
-        override fun onServiceDisconnected(name: ComponentName?) {
-            service = null
-            isBound = false
-            updateButtonState(false)
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -133,12 +112,15 @@ class MainActivity : AppCompatActivity() {
             tvStatus.text = "Service stopped"
         }
 
-        tvInfo.text = ("工作流程：\n" +
-            "1. 先在系统蓝牙设置里与电脑配对\n" +
-            "2. 点 START 启动 SPP 服务（按钮变绿=运行中）\n" +
-            "3. 在电脑上用蓝牙串口工具连接本机蓝牙\n" +
-            "4. 电脑端应收到 \$GPGGA / \$GPRMC / \$GPVTG 流\n\n" +
-            "UUID: 00001101-0000-1000-8000-00805F9B34FB (SPP)")
+        tvInfo.text = ("使用说明\n" +
+            "━━━━━━━━━━━━━━━━━━\n" +
+            "1. 在系统蓝牙设置中与电脑配对\n" +
+            "2. 选择 RFCOMM 通道（默认自动）\n" +
+            "3. 点 START 启动 SPP 服务\n" +
+            "4. 电脑端用蓝牙串口工具连接本机\n\n" +
+            "发送的 NMEA 语句：\n" +
+            "GGA / GSA / GSV / RMC / VTG / GLL / HDT / HDG / XDR\n\n" +
+            "UUID: 00001101-0000-1000-8000-00805F9B34FB")
     }
 
     override fun onStart() {
@@ -161,14 +143,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateButtonState(running: Boolean) {
+        // 使用 selector drawable，通过 activated 状态切换绿/灰
+        btnStart.isActivated = running
         if (running) {
-            // 绿色背景表示运行中
-            btnStart.setBackgroundColor(ContextCompat.getColor(this, android.R.color.holo_green_dark))
-            btnStart.setTextColor(ContextCompat.getColor(this, android.R.color.white))
+            btnStart.text = "RUNNING"
         } else {
-            // 恢复默认
-            btnStart.setBackgroundColor(ContextCompat.getColor(this, android.R.color.darker_gray))
-            btnStart.setTextColor(ContextCompat.getColor(this, android.R.color.black))
+            btnStart.text = "START"
         }
     }
 
