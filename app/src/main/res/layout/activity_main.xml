@@ -85,6 +85,7 @@
             android:id="@+id/spRate"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"/>
+<<<<<<< HEAD
 
         <CheckBox
             android:id="@+id/cbTcp"
@@ -92,6 +93,8 @@
             android:layout_height="wrap_content"
             android:text="启用 TCP 输出（端口 50008）"
             android:paddingTop="16dp"/>
+=======
+>>>>>>> origin/main
     </LinearLayout>
 
     <!-- 按钮区 -->

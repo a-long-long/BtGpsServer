@@ -11,7 +11,10 @@ import android.os.Bundle
 import android.os.IBinder
 import android.widget.ArrayAdapter
 import android.widget.Button
+<<<<<<< HEAD
 import android.widget.CheckBox
+=======
+>>>>>>> origin/main
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -39,7 +42,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvInfo: TextView
     private lateinit var spChannel: Spinner
     private lateinit var spRate: Spinner
+<<<<<<< HEAD
     private lateinit var cbTcp: CheckBox
+=======
+>>>>>>> origin/main
 
     private var service: BtGpsService? = null
     private var isBound = false
@@ -72,7 +78,10 @@ class MainActivity : AppCompatActivity() {
         btnStop = findViewById(R.id.btnStop)
         spChannel = findViewById(R.id.spChannel)
         spRate = findViewById(R.id.spRate)
+<<<<<<< HEAD
         cbTcp = findViewById(R.id.cbTcp)
+=======
+>>>>>>> origin/main
 
         // 通道选择列表：1~10（"自动" = 0 表示由系统分配）
         val channels = listOf("自动") + (1..10).map { "RFCOMM 通道 $it" }
@@ -114,7 +123,10 @@ class MainActivity : AppCompatActivity() {
                 val svcIntent = Intent(this, BtGpsService::class.java)
                 svcIntent.putExtra("channel", channel)
                 svcIntent.putExtra("rate_ms", rateMs)
+<<<<<<< HEAD
                 svcIntent.putExtra("tcp_enabled", cbTcp.isChecked)
+=======
+>>>>>>> origin/main
                 startForegroundService(svcIntent)
                 bindService(svcIntent, serviceConnection, BIND_AUTO_CREATE)
             } catch (e: Exception) {
@@ -135,6 +147,7 @@ class MainActivity : AppCompatActivity() {
             "━━━━━━━━━━━━━━━━━━\n" +
             "1. 在系统蓝牙设置中与电脑配对\n" +
             "2. 选择 RFCOMM 通道（默认自动）\n" +
+<<<<<<< HEAD
             "3. 选择输出速率（1/5/10 Hz）\n" +
             "4. 可选：启用 TCP 输出（端口 50008）\n" +
             "5. 点 START 启动服务\n" +
@@ -144,6 +157,13 @@ class MainActivity : AppCompatActivity() {
             "XDR MDA MMB ZDA GST\n\n" +
             "BT UUID: 00001101-0000-1000-8000-00805F9B34FB\n" +
             "TCP: 手机IP:50008")
+=======
+            "3. 点 START 启动 SPP 服务\n" +
+            "4. 电脑端用蓝牙串口工具连接本机\n\n" +
+            "发送的 NMEA 语句：\n" +
+            "GGA / GSA / GSV / RMC / VTG / GLL / HDT / HDG / XDR\n\n" +
+            "UUID: 00001101-0000-1000-8000-00805F9B34FB")
+>>>>>>> origin/main
     }
 
     override fun onStart() {
