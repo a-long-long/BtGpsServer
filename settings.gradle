@@ -1,0 +1,27 @@
+pluginManagement {
+    repositories {
+        google {
+            content {
+                includeGroupByRegex "com\\.android.*"
+                includeGroupByRegex "com\\.google.*"
+                includeGroupByRegex "androidx.*"
+            }
+        }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    // 用 PREFER_SETTINGS 而非 FAIL_ON_PROJECT_REPOS：
+    // 本机 ~/.gradle/init.gradle 会通过 allprojects 注入阿里云镜像仓库，
+    // FAIL_ON_PROJECT_REPOS 会与该 init 脚本冲突。
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "BtGpsServer"
+include ':app'

@@ -15,7 +15,7 @@
     <application
         android:label="BT GPS Server"
         android:icon="@android:drawable/ic_menu_compass"
-        android:theme="@style/Theme.AppCompat.Light"
+        android:theme="@style/Theme.BtGps"
         android:allowBackup="true">
 
         <activity
@@ -32,6 +32,19 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <receiver
+            android:name=".BtGpsWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.btgps.TOGGLE_SERVICE" />
+                <action android:name="com.example.btgps.UPDATE_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_btgps_info" />
+        </receiver>
 
     </application>
 </manifest>

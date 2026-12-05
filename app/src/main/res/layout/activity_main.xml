@@ -1,30 +1,140 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:orientation="vertical"
-    android:padding="16dp"
+    android:background="@color/bg_main"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:padding="20dp">
 
+    <!-- 标题栏 -->
     <TextView
-        android:id="@+id/tvStatus"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Idle"
-        android:textSize="18sp"
-        android:padding="8dp"/>
-
-    <LinearLayout android:orientation="horizontal"
-        android:layout_width="match_parent" android:layout_height="wrap_content">
-        <Button android:id="@+id/btnStart" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:text="START" />
-        <Button android:id="@+id/btnStop" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:text="STOP" android:layout_marginStart="16dp" />
-    </LinearLayout>
+        android:text="BT GPS Server"
+        android:textSize="28sp"
+        android:textStyle="bold"
+        android:textColor="@color/primary"
+        android:paddingBottom="4dp"/>
 
     <TextView
-        android:id="@+id/tvInfo"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="wrap_content"
+        android:text="蓝牙 NMEA 0183 定位发射器"
         android:textSize="14sp"
-        android:padding="8dp" />
+        android:textColor="@color/text_secondary"
+        android:paddingBottom="20dp"/>
+
+    <!-- 状态卡片 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/bg_card"
+        android:padding="20dp"
+        android:layout_marginBottom="16dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="状态"
+            android:textSize="12sp"
+            android:textColor="@color/text_secondary"
+            android:paddingBottom="4dp"/>
+
+        <TextView
+            android:id="@+id/tvStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="待机中"
+            android:textSize="18sp"
+            android:textColor="@color/text_primary"/>
+    </LinearLayout>
+
+    <!-- 通道选择卡片 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/bg_card"
+        android:padding="20dp"
+        android:layout_marginBottom="16dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="RFCOMM 通道"
+            android:textSize="12sp"
+            android:textColor="@color/text_secondary"
+            android:paddingBottom="8dp"/>
+
+        <Spinner
+            android:id="@+id/spChannel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"/>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="输出速率"
+            android:textSize="12sp"
+            android:textColor="@color/text_secondary"
+            android:paddingTop="16dp"
+            android:paddingBottom="8dp"/>
+
+        <Spinner
+            android:id="@+id/spRate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"/>
+    </LinearLayout>
+
+    <!-- 按钮区 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:layout_marginBottom="20dp">
+
+        <Button
+            android:id="@+id/btnStart"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_weight="1"
+            android:layout_marginEnd="8dp"
+            android:text="START"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:textColor="@color/text_on_color"
+            android:background="@drawable/bg_btn_start"
+            android:stateListAnimator="@null"/>
+
+        <Button
+            android:id="@+id/btnStop"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:text="STOP"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:textColor="@color/text_on_color"
+            android:background="@drawable/bg_btn_stop"
+            android:stateListAnimator="@null"/>
+    </LinearLayout>
+
+    <!-- 说明卡片 -->
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <TextView
+            android:id="@+id/tvInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:textColor="@color/text_secondary"
+            android:lineSpacingExtra="4dp"/>
+    </ScrollView>
+
 </LinearLayout>

@@ -1,0 +1,6 @@
+// Top-level build file. 插件通过 settings.gradle -> pluginManagement 解析，
+// 这里只声明子模块共用的公共选项。
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+    id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+}
