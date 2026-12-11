@@ -15,3 +15,5 @@ Thumbs.db
 # Keystore (never commit)
 *.jks
 *.keystore
+keystore.properties
+keystore-backup/
